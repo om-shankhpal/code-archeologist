@@ -1,6 +1,7 @@
 package com.codearcheologist.controller;
 
 import com.codearcheologist.dto.ConversationResponse;
+import com.codearcheologist.dto.RepositoryStatusResponse;
 import com.codearcheologist.exception.ApiException;
 import com.codearcheologist.exception.ErrorCode;
 import com.codearcheologist.exception.WebErrorAdvice;
@@ -10,6 +11,7 @@ import com.codearcheologist.service.CodeFlowAnalysisService;
 import com.codearcheologist.service.CodeQuestionService;
 import com.codearcheologist.service.ConversationService;
 import com.codearcheologist.service.RepositoryArchitectureService;
+import com.codearcheologist.service.RepositoryManagementService;
 import com.codearcheologist.service.RepositoryRetrievalService;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -59,7 +61,7 @@ class RepositoryUrlValidationWebTest {
     private IngestionJobOrchestrator orchestrator;
 
     @MockitoBean
-    private RepositoryRetrievalService retrievalService;
+    private RepositoryManagementService managementService;
 
     @MockitoBean
     private RepositoryArchitectureService architectureService;
@@ -95,12 +97,13 @@ class RepositoryUrlValidationWebTest {
                 .andExpect(jsonPath("$.alreadyRunning").value(false));
         verify(orchestrator).enqueueIngestion(variant, false);
 
-        when(retrievalService.isRepositoryIndexed(canonical)).thenReturn(true);
+        when(managementService.getRepositoryStatus(variant))
+                .thenReturn(new RepositoryStatusResponse(canonical, true, null, null));
         mockMvc.perform(get("/api/repositories/status").param("repositoryUrl", variant))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.repositoryUrl").value(canonical))
                 .andExpect(jsonPath("$.indexed").value(true));
-        verify(retrievalService).isRepositoryIndexed(canonical);
+        verify(managementService).getRepositoryStatus(variant);
 
         when(architectureService.analyzeArchitecture(canonical)).thenReturn("# Architecture");
         mockMvc.perform(post("/api/repositories/architecture")
@@ -164,6 +167,13 @@ class RepositoryUrlValidationWebTest {
                 .andExpect(jsonPath("$.code").value("INVALID_REPOSITORY_URL"))
                 .andExpect(jsonPath("$.fieldErrors.repositoryUrl").isNotEmpty());
 
+        when(managementService.getRepositoryStatus("https://github.com/owner/repo/tree/main"))
+                .thenThrow(new ApiException(
+                        ErrorCode.INVALID_REPOSITORY_URL,
+                        "Only valid public GitHub repository URLs (github.com/owner/repo) are supported.",
+                        java.util.Map.of("repositoryUrl", "path must be exactly /owner/repo")
+                ));
+
         mockMvc.perform(get("/api/repositories/status")
                         .param("repositoryUrl", "https://github.com/owner/repo/tree/main"))
                 .andExpect(status().isBadRequest())
@@ -184,7 +194,7 @@ class RepositoryUrlValidationWebTest {
                 .andExpect(jsonPath("$.code").value("INVALID_REPOSITORY_URL"))
                 .andExpect(jsonPath("$.fieldErrors.repositoryUrl").isNotEmpty());
 
-        verifyNoInteractions(retrievalService, flowAnalysisService, questionService);
+        verifyNoInteractions(flowAnalysisService, questionService);
     }
 
     @Test

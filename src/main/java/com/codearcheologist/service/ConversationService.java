@@ -3,10 +3,14 @@ package com.codearcheologist.service;
 
 import com.codearcheologist.dto.ChatMessageResponse;
 import com.codearcheologist.dto.ConversationResponse;
+import com.codearcheologist.exception.ApiException;
+import com.codearcheologist.exception.ErrorCode;
 import com.codearcheologist.model.ChatMessage;
 import com.codearcheologist.model.Conversation;
 import com.codearcheologist.repository.ChatMessageRepository;
 import com.codearcheologist.repository.ConversationRepository;
+import com.codearcheologist.repository.IndexedRepositoryRepository;
+import com.codearcheologist.support.RepositoryUrlNormalizer;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,19 +24,31 @@ public class ConversationService {
 
     private final ConversationRepository conversationRepository;
     private final ChatMessageRepository messageRepository;
+    private final IndexedRepositoryRepository indexedRepositoryRepository;
 
     public ConversationService(
             ConversationRepository conversationRepository,
-            ChatMessageRepository messageRepository
+            ChatMessageRepository messageRepository,
+            IndexedRepositoryRepository indexedRepositoryRepository
     ) {
         this.conversationRepository = conversationRepository;
         this.messageRepository = messageRepository;
+        this.indexedRepositoryRepository = indexedRepositoryRepository;
     }
 
     @Transactional
     public ConversationResponse createConversation(String repositoryUrl) {
         Conversation conversation = new Conversation();
-        conversation.setRepositoryUrl(repositoryUrl);
+        if (repositoryUrl != null && !repositoryUrl.isBlank()) {
+            RepositoryUrlNormalizer.NormalizedRepositoryUrl normalized =
+                    RepositoryUrlNormalizer.normalize(repositoryUrl);
+            conversation.setRepositoryUrl(normalized.canonicalUrl());
+            conversation.setRepositorySlug(normalized.slug());
+            indexedRepositoryRepository.findBySlug(normalized.slug())
+                    .ifPresent(conversation::setRepository);
+        } else {
+            conversation.setRepositoryUrl(repositoryUrl);
+        }
 
         Conversation saved = conversationRepository.save(conversation);
 
@@ -108,16 +124,15 @@ public class ConversationService {
     @Transactional
     public void deleteConversation(UUID id) {
         Conversation conversation = findConversation(id);
-
-        messageRepository.deleteByConversationId(id);
+        // Relies on DB ON DELETE CASCADE (fk_chat_messages_conversation) to remove messages & citations.
         conversationRepository.delete(conversation);
     }
 
     private Conversation findConversation(UUID id) {
         return conversationRepository.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND,
-                        "Conversation not found"
+                .orElseThrow(() -> new ApiException(
+                        ErrorCode.CONVERSATION_NOT_FOUND,
+                        "Conversation not found."
                 ));
     }
 

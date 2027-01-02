@@ -3,6 +3,7 @@ package com.codearcheologist.controller;
 import com.codearcheologist.exception.ApiException;
 import com.codearcheologist.exception.ErrorCode;
 import com.codearcheologist.exception.WebErrorAdvice;
+import com.codearcheologist.ingestion.IngestionEventBroadcaster;
 import com.codearcheologist.ingestion.IngestionJobOrchestrator;
 import com.codearcheologist.model.IngestionJobStatus;
 import com.codearcheologist.model.IngestionWarningCode;
@@ -34,6 +35,9 @@ class IngestionJobControllerTest {
 
     @MockitoBean
     private IngestionJobOrchestrator orchestrator;
+
+    @MockitoBean
+    private IngestionEventBroadcaster eventBroadcaster;
 
     @Test
     void getJobReturnsStatusAndWarnings() throws Exception {
