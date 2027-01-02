@@ -1,43 +1,33 @@
 package com.codearcheologist.controller;
 
-import com.codearcheologist.dto.RepositoryRequest;
-import com.codearcheologist.service.RepositoryIndexingService;
-import com.codearcheologist.support.RepositoryUrlNormalizer;
+import com.codearcheologist.dto.IngestRepositoryRequest;
+import com.codearcheologist.ingestion.IngestionJobOrchestrator;
 import jakarta.validation.Valid;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/repositories")
 public class RepositoryController {
 
-    private final RepositoryIndexingService indexingService;
+    private final IngestionJobOrchestrator orchestrator;
 
-    public RepositoryController(RepositoryIndexingService indexingService) {
-        this.indexingService = indexingService;
+    public RepositoryController(IngestionJobOrchestrator orchestrator) {
+        this.orchestrator = orchestrator;
     }
 
     @PostMapping("/ingest")
-    public IngestionResponse ingestRepository(
-            @Valid @RequestBody RepositoryRequest request
+    public ResponseEntity<IngestionJobOrchestrator.EnqueueResult> ingestRepository(
+            @Valid @RequestBody IngestRepositoryRequest request
     ) {
-        String canonicalUrl = RepositoryUrlNormalizer
-                .normalize(request.repositoryUrl())
-                .canonicalUrl();
-
-        RepositoryIndexingService.IndexingResult result =
-                indexingService.indexRepository(canonicalUrl);
-
-        return new IngestionResponse(
-                "Repository successfully indexed in Pinecone!",
-                result.totalFiles(),
-                result.totalChunks()
+        IngestionJobOrchestrator.EnqueueResult result = orchestrator.enqueueIngestion(
+                request.repositoryUrl(),
+                request.forceReindexOrDefault()
         );
-    }
-
-    public record IngestionResponse(
-            String message,
-            int totalFiles,
-            int totalChunks
-    ) {
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(result);
     }
 }

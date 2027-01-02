@@ -15,4 +15,6 @@ public interface RepositoryFileSnapshotRepository
     List<RepositoryFileSnapshot> findByRepositoryIdOrderByPathAsc(UUID repositoryId);
 
     List<RepositoryFileSnapshot> findByRepositoryIdAndStratumOrderByPathAsc(UUID repositoryId, String stratum);
+
+    long countByRepositoryId(UUID repositoryId);
 }
