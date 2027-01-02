@@ -2,9 +2,9 @@
 package com.codearcheologist.controller;
 
 import com.codearcheologist.service.CodeFlowAnalysisService;
+import com.codearcheologist.support.RepositoryUrlNormalizer;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.springframework.web.bind.annotation.*;
 
@@ -24,8 +24,12 @@ public class CodeFlowAnalysisController {
     @PostMapping("/flow")
     public Map<String, String> analyzeCodeFlow(
             @Valid @RequestBody CodeFlowRequest request) {
+        String canonicalUrl = RepositoryUrlNormalizer
+                .normalize(request.repositoryUrl())
+                .canonicalUrl();
+
         String result = flowAnalysisService.analyzeCodeFlow(
-                request.repositoryUrl(),
+                canonicalUrl,
                 request.flowDescription());
 
         return Map.of("flowAnalysis", result);
@@ -33,7 +37,7 @@ public class CodeFlowAnalysisController {
 
     public record CodeFlowRequest(
 
-            @NotBlank(message = "Repository URL is required.") @Pattern(regexp = "^https?://(www\\.)?github\\.com/[^/]+/[^/]+/?(?:\\.git)?$", message = "A valid public GitHub repository URL is required.") String repositoryUrl,
+            @NotBlank(message = "Repository URL is required.") String repositoryUrl,
 
             @NotBlank(message = "Flow description is required.") @Size(max = 500, message = "Flow description must not exceed 500 characters.") String flowDescription
 

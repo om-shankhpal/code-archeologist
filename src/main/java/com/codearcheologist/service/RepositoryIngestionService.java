@@ -1,9 +1,9 @@
 
 package com.codearcheologist.service;
 
+import com.codearcheologist.support.RepositoryUrlNormalizer;
 import org.springframework.stereotype.Service;
 
-import java.net.URI;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -30,29 +30,12 @@ public class RepositoryIngestionService {
 
     public List<RepositoryFile> ingestRepository(String repositoryUrl) {
 
-        URI uri = URI.create(repositoryUrl);
+        RepositoryUrlNormalizer.NormalizedRepositoryUrl normalized =
+                RepositoryUrlNormalizer.normalize(repositoryUrl);
 
-        if (!"github.com".equalsIgnoreCase(uri.getHost())
-                && !"www.github.com".equalsIgnoreCase(uri.getHost())) {
-            throw new IllegalArgumentException(
-                    "Only GitHub repository URLs are supported."
-            );
-        }
+        String branch = repositoryService.getDefaultBranch(normalized.canonicalUrl());
 
-        String[] parts = uri.getPath().split("/");
-
-        if (parts.length < 3) {
-            throw new IllegalArgumentException(
-                    "Invalid GitHub repository URL."
-            );
-        }
-
-        String owner = parts[1];
-        String repository = parts[2].replaceFirst("\\.git$", "");
-
-        String branch = repositoryService.getDefaultBranch(repositoryUrl);
-
-        String cacheKey = owner + "/" + repository + "/" + branch;
+        String cacheKey = normalized.slug() + "/" + branch;
 
         CachedRepository cached = cache.get(cacheKey);
 
@@ -63,7 +46,7 @@ public class RepositoryIngestionService {
         }
 
         List<RepositoryFile> files = contentService
-                .getRepositoryContents(owner, repository, branch)
+                .getRepositoryContents(normalized.owner(), normalized.name(), branch)
                 .stream()
                 .map(file -> new RepositoryFile(
                         file.path(),

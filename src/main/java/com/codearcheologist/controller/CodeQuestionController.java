@@ -2,6 +2,7 @@ package com.codearcheologist.controller;
 
 import com.codearcheologist.dto.CodeQuestionRequest;
 import com.codearcheologist.service.CodeQuestionService;
+import com.codearcheologist.support.RepositoryUrlNormalizer;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 
@@ -19,8 +20,12 @@ public class CodeQuestionController {
     public CodeQuestionService.CodeAnswer askQuestion(
             @Valid @RequestBody CodeQuestionRequest request
     ) {
+        String canonicalUrl = RepositoryUrlNormalizer
+                .normalize(request.repositoryUrl())
+                .canonicalUrl();
+
         return questionService.askQuestion(
-                request.repositoryUrl(),
+                canonicalUrl,
                 request.question()
         );
     }

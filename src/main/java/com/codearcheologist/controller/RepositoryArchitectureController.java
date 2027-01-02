@@ -3,6 +3,7 @@ package com.codearcheologist.controller;
 
 import com.codearcheologist.dto.RepositoryRequest;
 import com.codearcheologist.service.RepositoryArchitectureService;
+import com.codearcheologist.support.RepositoryUrlNormalizer;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 
@@ -22,8 +23,11 @@ public class RepositoryArchitectureController {
     @PostMapping("/architecture")
     public Map<String, String> analyzeArchitecture(
             @Valid @RequestBody RepositoryRequest request) {
-        String architecture = architectureService.analyzeArchitecture(
-                request.repositoryUrl());
+        String canonicalUrl = RepositoryUrlNormalizer
+                .normalize(request.repositoryUrl())
+                .canonicalUrl();
+
+        String architecture = architectureService.analyzeArchitecture(canonicalUrl);
 
         return Map.of("architecture", architecture);
     }

@@ -1,9 +1,11 @@
 
 package com.codearcheologist.service;
 
+import com.codearcheologist.support.RepositoryUrlNormalizer;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
+import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -28,14 +30,18 @@ public class RepositoryRetrievalService {
     public List<Document> searchRelevantCode(
             String question,
             String repositoryUrl) {
-        String safeRepositoryUrl = repositoryUrl.replace("'", "\\'");
+        String canonicalUrl = RepositoryUrlNormalizer
+                .normalize(repositoryUrl)
+                .canonicalUrl();
 
         return vectorStore.similaritySearch(
                 SearchRequest.builder()
                         .query(question)
                         .topK(5)
                         .filterExpression(
-                                "repositoryUrl == '" + safeRepositoryUrl + "'")
+                                new FilterExpressionBuilder()
+                                        .eq("repositoryUrl", canonicalUrl)
+                                        .build())
                         .build());
     }
 
