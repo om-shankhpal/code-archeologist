@@ -2,6 +2,8 @@
 package com.codearcheologist.model;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -20,8 +22,18 @@ public class ChatMessage {
     @Column(nullable = false, length = 20)
     private String role;
 
+    @Column(name = "mode", nullable = false, length = 32)
+    private String mode = "ASK";
+
     @Column(nullable = false, columnDefinition = "TEXT")
     private String content;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "structured_payload", columnDefinition = "jsonb")
+    private String structuredPayload;
+
+    @Column(name = "cache_hit", nullable = false)
+    private boolean cacheHit;
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
@@ -60,8 +72,32 @@ public class ChatMessage {
         return role;
     }
 
+    public String getMode() {
+        return mode;
+    }
+
+    public void setMode(String mode) {
+        this.mode = mode;
+    }
+
     public String getContent() {
         return content;
+    }
+
+    public String getStructuredPayload() {
+        return structuredPayload;
+    }
+
+    public void setStructuredPayload(String structuredPayload) {
+        this.structuredPayload = structuredPayload;
+    }
+
+    public boolean isCacheHit() {
+        return cacheHit;
+    }
+
+    public void setCacheHit(boolean cacheHit) {
+        this.cacheHit = cacheHit;
     }
 
     public Instant getCreatedAt() {
