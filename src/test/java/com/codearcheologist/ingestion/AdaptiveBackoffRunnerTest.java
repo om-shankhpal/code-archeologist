@@ -244,4 +244,157 @@ class AdaptiveBackoffRunnerTest {
             Thread.interrupted(); // clear flag for subsequent tests
         }
     }
+
+    @Test
+    void extractsJsonRetryDelayFromWrappedApiException() {
+        List<Long> sleeps = new ArrayList<>();
+        AdaptiveBackoffRunner runner = new AdaptiveBackoffRunner(
+                3, 500, 60_000, sleeps::add, () -> 0.5, FIXED_CLOCK
+        );
+
+        AtomicInteger calls = new AtomicInteger();
+        String result = runner.execute("embed", () -> {
+            int n = calls.incrementAndGet();
+            if (n == 1) {
+                throw new ApiException(
+                        ErrorCode.UPSTREAM_AI_ERROR,
+                        "Embedding call failed",
+                        new RuntimeException("429 Too Many Requests. {\"details\":[{\"retryDelay\":\"51s\"}]}")
+                );
+            }
+            if (n == 2) {
+                throw new ApiException(
+                        ErrorCode.UPSTREAM_AI_ERROR,
+                        "Embedding call failed",
+                        new RuntimeException("429 Too Many Requests. {\"details\":[{\"retryDelay\":\"6.5s\"}]}")
+                );
+            }
+            return "ok";
+        }, null);
+
+        assertThat(result).isEqualTo("ok");
+        assertThat(calls.get()).isEqualTo(3);
+        assertThat(sleeps).containsExactly(51_000L, 6_500L);
+    }
+
+    @Test
+    void extractsPleaseRetryInDelayWithCeilingRoundingFromWrappedApiException() {
+        List<Long> sleeps = new ArrayList<>();
+        AdaptiveBackoffRunner runner = new AdaptiveBackoffRunner(
+                3, 500, 60_000, sleeps::add, () -> 0.5, FIXED_CLOCK
+        );
+
+        AtomicInteger calls = new AtomicInteger();
+        String result = runner.execute("embed", () -> {
+            int n = calls.incrementAndGet();
+            if (n == 1) {
+                throw new ApiException(
+                        ErrorCode.UPSTREAM_AI_ERROR,
+                        "Embedding call failed",
+                        new RuntimeException("429 RESOURCE_EXHAUSTED. Please retry in 6.725796676s.")
+                );
+            }
+            if (n == 2) {
+                throw new ApiException(
+                        ErrorCode.UPSTREAM_AI_ERROR,
+                        "Embedding call failed",
+                        new RuntimeException("429 RESOURCE_EXHAUSTED. Please retry in 250ms.")
+                );
+            }
+            return "ok";
+        }, null);
+
+        assertThat(result).isEqualTo("ok");
+        assertThat(calls.get()).isEqualTo(3);
+        assertThat(sleeps).containsExactly(6_726L, 250L);
+    }
+
+    @Test
+    void clampsExtractedGenAiRetryDelayAtMaxBackoffMs() {
+        List<Long> sleeps = new ArrayList<>();
+        AdaptiveBackoffRunner runner = new AdaptiveBackoffRunner(
+                3, 500, 30_000, sleeps::add, () -> 0.5, FIXED_CLOCK
+        );
+
+        AtomicInteger calls = new AtomicInteger();
+        String result = runner.execute("embed", () -> {
+            int n = calls.incrementAndGet();
+            if (n == 1) {
+                throw new ApiException(
+                        ErrorCode.UPSTREAM_AI_ERROR,
+                        "Embedding call failed",
+                        new RuntimeException("429 Too Many Requests. \"retryDelay\":\"51s\"")
+                );
+            }
+            if (n == 2) {
+                throw new ApiException(
+                        ErrorCode.UPSTREAM_AI_ERROR,
+                        "Embedding call failed",
+                        new RuntimeException("429 Too Many Requests. Please retry in 51.771034147s.")
+                );
+            }
+            if (n == 3) {
+                throw new ApiException(
+                        ErrorCode.UPSTREAM_AI_ERROR,
+                        "Embedding call failed",
+                        new RuntimeException("429 Too Many Requests. \"retryDelay\":\"300s\"")
+                );
+            }
+            return "ok";
+        }, null);
+
+        assertThat(result).isEqualTo("ok");
+        assertThat(sleeps).containsExactly(30_000L, 30_000L, 30_000L);
+    }
+
+    @Test
+    void failsFastOnDailyQuotaExhaustionAndExcessiveRetryDelay() {
+        List<Long> sleeps = new ArrayList<>();
+        AdaptiveBackoffRunner runner = new AdaptiveBackoffRunner(
+                5, 500, 30_000, sleeps::add, () -> 0.5, FIXED_CLOCK
+        );
+
+        List<RuntimeException> nonRecoverableErrors = List.of(
+                new ApiException(
+                        ErrorCode.UPSTREAM_AI_ERROR,
+                        "Embedding call failed",
+                        new RuntimeException(
+                                "429 RESOURCE_EXHAUSTED quotaId: EmbedContentRequestsPerDayPerUserPerProjectPerModel-FreeTier"
+                        )
+                ),
+                new ApiException(
+                        ErrorCode.TOO_MANY_REQUESTS,
+                        "Rate limited",
+                        new RuntimeException("429 limit: 1000 requests per day limit exceeded")
+                ),
+                new ApiException(
+                        ErrorCode.UPSTREAM_AI_ERROR,
+                        "Embedding call failed",
+                        new RuntimeException(
+                                "429 RESOURCE_EXHAUSTED. Please retry in 19h50m10.64149496s. \"retryDelay\":\"71410s\""
+                        )
+                ),
+                new ApiException(
+                        ErrorCode.UPSTREAM_AI_ERROR,
+                        "Embedding call failed",
+                        new RuntimeException("429 RESOURCE_EXHAUSTED. \"retryDelay\":\"301s\"")
+                ),
+                new ApiException(
+                        ErrorCode.UPSTREAM_AI_ERROR,
+                        "Embedding call failed",
+                        new RuntimeException("429 RESOURCE_EXHAUSTED. Please retry in 19h50m10.64149496s.")
+                )
+        );
+
+        for (RuntimeException error : nonRecoverableErrors) {
+            AtomicInteger calls = new AtomicInteger();
+            assertThatThrownBy(() -> runner.run("embed", () -> {
+                calls.incrementAndGet();
+                throw error;
+            }, null)).isSameAs(error);
+            assertThat(calls.get()).isEqualTo(1);
+        }
+
+        assertThat(sleeps).isEmpty();
+    }
 }
