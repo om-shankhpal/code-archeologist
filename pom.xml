@@ -23,6 +23,7 @@
         <java.version>21</java.version>
         <spring-ai.version>2.0.1</spring-ai.version>
         <surefire.excludedGroups>integration</surefire.excludedGroups>
+        <argLine></argLine>
     </properties>
 
     <dependencyManagement>
@@ -122,9 +123,21 @@
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>properties</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
                     <excludedGroups>${surefire.excludedGroups}</excludedGroups>
+                    <argLine>@{argLine} -javaagent:${net.bytebuddy:byte-buddy-agent:jar}</argLine>
                 </configuration>
             </plugin>
         </plugins>
