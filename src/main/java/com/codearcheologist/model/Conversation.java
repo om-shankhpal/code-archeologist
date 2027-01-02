@@ -13,11 +13,21 @@ public class Conversation {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
-    @Column(nullable = false, length = 200)
-    private String title = "New chat";
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "repository_id")
+    private IndexedRepository repository;
+
+    @Column(name = "repository_slug", length = 255)
+    private String repositorySlug;
 
     @Column(name = "repository_url", length = 500)
     private String repositoryUrl;
+
+    @Column(nullable = false, length = 200)
+    private String title = "New chat";
+
+    @Column(name = "owner_id", length = 128)
+    private String ownerId;
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
@@ -52,12 +62,36 @@ public class Conversation {
         this.title = title;
     }
 
+    public IndexedRepository getRepository() {
+        return repository;
+    }
+
+    public void setRepository(IndexedRepository repository) {
+        this.repository = repository;
+    }
+
+    public String getRepositorySlug() {
+        return repositorySlug;
+    }
+
+    public void setRepositorySlug(String repositorySlug) {
+        this.repositorySlug = repositorySlug;
+    }
+
     public String getRepositoryUrl() {
         return repositoryUrl;
     }
 
     public void setRepositoryUrl(String repositoryUrl) {
         this.repositoryUrl = repositoryUrl;
+    }
+
+    public String getOwnerId() {
+        return ownerId;
+    }
+
+    public void setOwnerId(String ownerId) {
+        this.ownerId = ownerId;
     }
 
     public Instant getCreatedAt() {
