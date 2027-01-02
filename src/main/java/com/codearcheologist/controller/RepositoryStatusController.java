@@ -2,6 +2,7 @@
 package com.codearcheologist.controller;
 
 import com.codearcheologist.service.RepositoryRetrievalService;
+import com.codearcheologist.support.RepositoryUrlNormalizer;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -18,9 +19,13 @@ public class RepositoryStatusController {
     @GetMapping("/status")
     public RepositoryStatus checkStatus(
             @RequestParam String repositoryUrl) {
-        boolean indexed = retrievalService.isRepositoryIndexed(repositoryUrl);
+        String canonicalUrl = RepositoryUrlNormalizer
+                .normalize(repositoryUrl)
+                .canonicalUrl();
 
-        return new RepositoryStatus(repositoryUrl, indexed);
+        boolean indexed = retrievalService.isRepositoryIndexed(canonicalUrl);
+
+        return new RepositoryStatus(canonicalUrl, indexed);
     }
 
     public record RepositoryStatus(

@@ -1,11 +1,10 @@
 package com.codearcheologist.service;
 
+import com.codearcheologist.support.RepositoryUrlNormalizer;
 import tools.jackson.databind.JsonNode;
 import org.springframework.http.HttpHeaders;
 import org.springframework.web.client.RestClient;
 import org.springframework.stereotype.Service;
-
-import java.net.URI;
 
 @Service
 public class GitHubRepositoryService {
@@ -22,24 +21,11 @@ public class GitHubRepositoryService {
 
     public String getDefaultBranch(String repositoryUrl) {
 
-        URI uri = URI.create(repositoryUrl);
-
-        if (!"github.com".equalsIgnoreCase(uri.getHost())
-                && !"www.github.com".equalsIgnoreCase(uri.getHost())) {
-            throw new IllegalArgumentException("Only GitHub repository URLs are supported.");
-        }
-
-        String[] parts = uri.getPath().split("/");
-
-        if (parts.length < 3) {
-            throw new IllegalArgumentException("Invalid GitHub repository URL.");
-        }
-
-        String owner = parts[1];
-        String repository = parts[2].replaceFirst("\\.git$", "");
+        RepositoryUrlNormalizer.NormalizedRepositoryUrl normalized =
+                RepositoryUrlNormalizer.normalize(repositoryUrl);
 
         JsonNode response = restClient.get()
-                .uri("/repos/{owner}/{repository}", owner, repository)
+                .uri("/repos/{owner}/{repository}", normalized.owner(), normalized.name())
                 .retrieve()
                 .body(JsonNode.class);
 

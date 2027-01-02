@@ -2,6 +2,7 @@ package com.codearcheologist.controller;
 
 import com.codearcheologist.dto.RepositoryRequest;
 import com.codearcheologist.service.RepositoryIndexingService;
+import com.codearcheologist.support.RepositoryUrlNormalizer;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 
@@ -19,8 +20,12 @@ public class RepositoryController {
     public IngestionResponse ingestRepository(
             @Valid @RequestBody RepositoryRequest request
     ) {
+        String canonicalUrl = RepositoryUrlNormalizer
+                .normalize(request.repositoryUrl())
+                .canonicalUrl();
+
         RepositoryIndexingService.IndexingResult result =
-                indexingService.indexRepository(request.repositoryUrl());
+                indexingService.indexRepository(canonicalUrl);
 
         return new IngestionResponse(
                 "Repository successfully indexed in Pinecone!",

@@ -6,6 +6,7 @@ import com.codearcheologist.dto.ConversationResponse;
 import com.codearcheologist.dto.CreateConversationRequest;
 import com.codearcheologist.dto.CreateMessageRequest;
 import com.codearcheologist.service.ConversationService;
+import com.codearcheologist.support.RepositoryUrlNormalizer;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
@@ -28,8 +29,11 @@ public class ConversationController {
     @ResponseStatus(HttpStatus.CREATED)
     public ConversationResponse createConversation(
             @RequestBody CreateConversationRequest request) {
-        return conversationService.createConversation(
-                request.repositoryUrl());
+        String repositoryUrl = request.repositoryUrl();
+        if (repositoryUrl != null && !repositoryUrl.isBlank()) {
+            repositoryUrl = RepositoryUrlNormalizer.normalize(repositoryUrl).canonicalUrl();
+        }
+        return conversationService.createConversation(repositoryUrl);
     }
 
     @GetMapping
