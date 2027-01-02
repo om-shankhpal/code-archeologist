@@ -4,11 +4,12 @@ import com.codearcheologist.dto.ConversationResponse;
 import com.codearcheologist.exception.ApiException;
 import com.codearcheologist.exception.ErrorCode;
 import com.codearcheologist.exception.WebErrorAdvice;
+import com.codearcheologist.ingestion.IngestionJobOrchestrator;
+import com.codearcheologist.model.IngestionJobStatus;
 import com.codearcheologist.service.CodeFlowAnalysisService;
 import com.codearcheologist.service.CodeQuestionService;
 import com.codearcheologist.service.ConversationService;
 import com.codearcheologist.service.RepositoryArchitectureService;
-import com.codearcheologist.service.RepositoryIndexingService;
 import com.codearcheologist.service.RepositoryRetrievalService;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -55,7 +56,7 @@ class RepositoryUrlValidationWebTest {
     private MockMvc mockMvc;
 
     @MockitoBean
-    private RepositoryIndexingService indexingService;
+    private IngestionJobOrchestrator orchestrator;
 
     @MockitoBean
     private RepositoryRetrievalService retrievalService;
@@ -76,16 +77,23 @@ class RepositoryUrlValidationWebTest {
     void normalizesValidVariantAcrossExistingEndpoints() throws Exception {
         String variant = "http://www.github.com/Owner/Repo.git/";
         String canonical = "https://github.com/Owner/Repo";
+        UUID jobId = UUID.randomUUID();
+        UUID repoId = UUID.randomUUID();
 
-        when(indexingService.indexRepository(canonical))
-                .thenReturn(new RepositoryIndexingService.IndexingResult(5, 12));
+        when(orchestrator.enqueueIngestion(variant, false))
+                .thenReturn(new IngestionJobOrchestrator.EnqueueResult(
+                        jobId, repoId, "owner/repo", IngestionJobStatus.QUEUED, false
+                ));
         mockMvc.perform(post("/api/repositories/ingest")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"repositoryUrl\":\"" + variant + "\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.totalFiles").value(5))
-                .andExpect(jsonPath("$.totalChunks").value(12));
-        verify(indexingService).indexRepository(canonical);
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.jobId").value(jobId.toString()))
+                .andExpect(jsonPath("$.repositoryId").value(repoId.toString()))
+                .andExpect(jsonPath("$.slug").value("owner/repo"))
+                .andExpect(jsonPath("$.status").value("QUEUED"))
+                .andExpect(jsonPath("$.alreadyRunning").value(false));
+        verify(orchestrator).enqueueIngestion(variant, false);
 
         when(retrievalService.isRepositoryIndexed(canonical)).thenReturn(true);
         mockMvc.perform(get("/api/repositories/status").param("repositoryUrl", variant))
@@ -121,7 +129,34 @@ class RepositoryUrlValidationWebTest {
     }
 
     @Test
+    void ingestForwardsForceReindexAndReturnsExistingJobWhenAlreadyRunning() throws Exception {
+        String url = "https://github.com/Owner/Repo";
+        UUID existingJobId = UUID.randomUUID();
+        UUID repoId = UUID.randomUUID();
+
+        when(orchestrator.enqueueIngestion(url, true))
+                .thenReturn(new IngestionJobOrchestrator.EnqueueResult(
+                        existingJobId, repoId, "owner/repo", IngestionJobStatus.INDEXING, true
+                ));
+
+        mockMvc.perform(post("/api/repositories/ingest")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"repositoryUrl\":\"" + url + "\",\"forceReindex\":true}"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.jobId").value(existingJobId.toString()))
+                .andExpect(jsonPath("$.status").value("INDEXING"))
+                .andExpect(jsonPath("$.alreadyRunning").value(true));
+    }
+
+    @Test
     void rejectsInvalidUrlsWithStandardInvalidRepositoryUrlEnvelope() throws Exception {
+        when(orchestrator.enqueueIngestion("https://gitlab.com/owner/repo", false))
+                .thenThrow(new ApiException(
+                        ErrorCode.INVALID_REPOSITORY_URL,
+                        "Only valid public GitHub repository URLs (github.com/owner/repo) are supported.",
+                        java.util.Map.of("repositoryUrl", "host must be github.com")
+                ));
+
         mockMvc.perform(post("/api/repositories/ingest")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"repositoryUrl\":\"https://gitlab.com/owner/repo\"}"))
@@ -149,7 +184,7 @@ class RepositoryUrlValidationWebTest {
                 .andExpect(jsonPath("$.code").value("INVALID_REPOSITORY_URL"))
                 .andExpect(jsonPath("$.fieldErrors.repositoryUrl").isNotEmpty());
 
-        verifyNoInteractions(indexingService, retrievalService, flowAnalysisService, questionService);
+        verifyNoInteractions(retrievalService, flowAnalysisService, questionService);
     }
 
     @Test

@@ -17,6 +17,16 @@ public interface IngestionJobRepository
             Collection<IngestionJobStatus> statuses
     );
 
+    Optional<IngestionJob> findFirstByRepositoryIdAndStatusInOrderByFinishedAtDesc(
+            UUID repositoryId,
+            Collection<IngestionJobStatus> statuses
+    );
+
+    Optional<IngestionJob> findFirstByRepositoryIdAndStatusNotInOrderByFinishedAtDesc(
+            UUID repositoryId,
+            Collection<IngestionJobStatus> statuses
+    );
+
     List<IngestionJob> findByStatusIn(Collection<IngestionJobStatus> statuses);
 
     List<IngestionJob> findByRepositoryIdOrderByCreatedAtDesc(UUID repositoryId);

@@ -1,7 +1,11 @@
 package com.codearcheologist.repository;
 
 import com.codearcheologist.model.IndexedRepository;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 import java.util.Optional;
@@ -11,6 +15,10 @@ public interface IndexedRepositoryRepository
         extends JpaRepository<IndexedRepository, UUID> {
 
     Optional<IndexedRepository> findBySlug(String slug);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select r from IndexedRepository r where r.id = :id")
+    Optional<IndexedRepository> findByIdForUpdate(@Param("id") UUID id);
 
     List<IndexedRepository> findAllByOrderByLastIndexedAtDesc();
 }

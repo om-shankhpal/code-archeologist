@@ -15,4 +15,8 @@ public interface CodeChunkRecordRepository
     List<CodeChunkRecord> findByFileIdIn(Collection<UUID> fileIds);
 
     List<CodeChunkRecord> findByRepositoryId(UUID repositoryId);
+
+    long countByRepositoryId(UUID repositoryId);
+
+    void deleteByFileIdIn(Collection<UUID> fileIds);
 }

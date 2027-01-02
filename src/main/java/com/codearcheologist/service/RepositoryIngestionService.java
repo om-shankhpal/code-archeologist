@@ -1,24 +1,22 @@
-
 package com.codearcheologist.service;
 
 import com.codearcheologist.support.RepositoryUrlNormalizer;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
+/**
+ * Legacy repository file loader retained for v1 callers ({@link RepositoryArchitectureService}
+ * and {@link CodeFlowAnalysisService}) until M2-07 migrates them to PostgreSQL snapshots.
+ *
+ * <p>The unbounded in-memory {@code ConcurrentHashMap} cache from v1 has been removed;
+ * persistent snapshot caching now lives in PostgreSQL ({@code repository_files}).</p>
+ */
 @Service
 public class RepositoryIngestionService {
 
-    private static final long CACHE_DURATION_MS =
-            30 * 60 * 1000L;
-
     private final GitHubRepositoryService repositoryService;
     private final GitHubContentService contentService;
-
-    private final Map<String, CachedRepository> cache =
-            new ConcurrentHashMap<>();
 
     public RepositoryIngestionService(
             GitHubRepositoryService repositoryService,
@@ -29,43 +27,17 @@ public class RepositoryIngestionService {
     }
 
     public List<RepositoryFile> ingestRepository(String repositoryUrl) {
-
         RepositoryUrlNormalizer.NormalizedRepositoryUrl normalized =
                 RepositoryUrlNormalizer.normalize(repositoryUrl);
 
-        String branch = repositoryService.getDefaultBranch(normalized.canonicalUrl());
+        String branch = repositoryService.getRepositoryMetadata(normalized.canonicalUrl())
+                .defaultBranch();
 
-        String cacheKey = normalized.slug() + "/" + branch;
-
-        CachedRepository cached = cache.get(cacheKey);
-
-        if (cached != null
-                && System.currentTimeMillis() - cached.cachedAt()
-                < CACHE_DURATION_MS) {
-            return cached.files();
-        }
-
-        List<RepositoryFile> files = contentService
+        return contentService
                 .getRepositoryContents(normalized.owner(), normalized.name(), branch)
                 .stream()
-                .map(file -> new RepositoryFile(
-                        file.path(),
-                        file.content()
-                ))
+                .map(file -> new RepositoryFile(file.path(), file.content()))
                 .toList();
-
-        cache.put(cacheKey, new CachedRepository(
-                files,
-                System.currentTimeMillis()
-        ));
-
-        return files;
-    }
-
-    private record CachedRepository(
-            List<RepositoryFile> files,
-            long cachedAt
-    ) {
     }
 
     public record RepositoryFile(String path, String content) {
