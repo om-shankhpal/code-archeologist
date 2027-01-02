@@ -46,6 +46,7 @@ public class IngestionJobOrchestrator {
     private final RepositoryIndexingService indexingService;
     private final Executor ingestionTaskExecutor;
     private final TransactionTemplate transactionTemplate;
+    private final IngestionEventBroadcaster eventBroadcaster;
 
     @Autowired
     public IngestionJobOrchestrator(
@@ -54,7 +55,8 @@ public class IngestionJobOrchestrator {
             IngestionJobWarningRepository warningRepository,
             RepositoryIndexingService indexingService,
             @Qualifier(AsyncIngestionConfig.INGESTION_EXECUTOR_BEAN) Executor ingestionTaskExecutor,
-            PlatformTransactionManager transactionManager
+            PlatformTransactionManager transactionManager,
+            IngestionEventBroadcaster eventBroadcaster
     ) {
         this(
                 repositoryRepository,
@@ -62,7 +64,8 @@ public class IngestionJobOrchestrator {
                 warningRepository,
                 indexingService,
                 ingestionTaskExecutor,
-                new TransactionTemplate(transactionManager)
+                new TransactionTemplate(transactionManager),
+                eventBroadcaster
         );
     }
 
@@ -74,12 +77,33 @@ public class IngestionJobOrchestrator {
             Executor ingestionTaskExecutor,
             TransactionTemplate transactionTemplate
     ) {
+        this(
+                repositoryRepository,
+                jobRepository,
+                warningRepository,
+                indexingService,
+                ingestionTaskExecutor,
+                transactionTemplate,
+                IngestionEventBroadcaster.noop()
+        );
+    }
+
+    public IngestionJobOrchestrator(
+            IndexedRepositoryRepository repositoryRepository,
+            IngestionJobRepository jobRepository,
+            IngestionJobWarningRepository warningRepository,
+            RepositoryIndexingService indexingService,
+            Executor ingestionTaskExecutor,
+            TransactionTemplate transactionTemplate,
+            IngestionEventBroadcaster eventBroadcaster
+    ) {
         this.repositoryRepository = repositoryRepository;
         this.jobRepository = jobRepository;
         this.warningRepository = warningRepository;
         this.indexingService = indexingService;
         this.ingestionTaskExecutor = ingestionTaskExecutor;
         this.transactionTemplate = transactionTemplate;
+        this.eventBroadcaster = eventBroadcaster != null ? eventBroadcaster : IngestionEventBroadcaster.noop();
     }
 
     /**
@@ -279,11 +303,12 @@ public class IngestionJobOrchestrator {
     }
 
     private void markRejectedJobFailed(UUID jobId, UUID repositoryId) {
+        String errorMessage = "Ingestion queue is currently full. Please retry shortly.";
         transactionTemplate.executeWithoutResult(status -> {
             jobRepository.findById(jobId).ifPresent(job -> {
                 job.setStatus(IngestionJobStatus.FAILED);
                 job.setPhase("FAILED");
-                job.setErrorMessage("Ingestion queue is currently full. Please retry shortly.");
+                job.setErrorMessage(errorMessage);
                 job.setFinishedAt(Instant.now());
                 jobRepository.save(job);
             });
@@ -292,6 +317,7 @@ public class IngestionJobOrchestrator {
                 repositoryRepository.save(repo);
             });
         });
+        eventBroadcaster.publishError(jobId, ErrorCode.TOO_MANY_REQUESTS.name(), errorMessage);
     }
 
     private static IngestionWarningSummary toWarningSummary(IngestionJobWarning warning) {

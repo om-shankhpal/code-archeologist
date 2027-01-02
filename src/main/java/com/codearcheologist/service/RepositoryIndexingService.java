@@ -1,10 +1,12 @@
 package com.codearcheologist.service;
 
+import com.codearcheologist.dto.RepositorySummary;
 import com.codearcheologist.exception.ApiException;
 import com.codearcheologist.ingestion.AdaptiveBackoffRunner;
 import com.codearcheologist.ingestion.ExtractedFile;
 import com.codearcheologist.ingestion.ExtractionResult;
 import com.codearcheologist.ingestion.ExtractionWarning;
+import com.codearcheologist.ingestion.IngestionEventBroadcaster;
 import com.codearcheologist.model.CodeChunkRecord;
 import com.codearcheologist.model.IndexedRepository;
 import com.codearcheologist.model.IngestionJob;
@@ -82,6 +84,7 @@ public class RepositoryIndexingService {
     private final CodeChunkRecordRepository chunkRepository;
     private final TransactionTemplate transactionTemplate;
     private final int embedBatchSize;
+    private final IngestionEventBroadcaster eventBroadcaster;
 
     @Autowired
     public RepositoryIndexingService(
@@ -96,6 +99,7 @@ public class RepositoryIndexingService {
             RepositoryFileSnapshotRepository fileSnapshotRepository,
             CodeChunkRecordRepository chunkRepository,
             PlatformTransactionManager transactionManager,
+            IngestionEventBroadcaster eventBroadcaster,
             @Value("${ingestion.embed-batch-size:" + DEFAULT_EMBED_BATCH_SIZE + "}") int embedBatchSize
     ) {
         this(
@@ -110,7 +114,8 @@ public class RepositoryIndexingService {
                 fileSnapshotRepository,
                 chunkRepository,
                 new TransactionTemplate(transactionManager),
-                embedBatchSize
+                embedBatchSize,
+                eventBroadcaster
         );
     }
 
@@ -128,6 +133,38 @@ public class RepositoryIndexingService {
             TransactionTemplate transactionTemplate,
             int embedBatchSize
     ) {
+        this(
+                gitHubRepositoryService,
+                gitHubContentService,
+                chunkingService,
+                vectorIndex,
+                backoffRunner,
+                repositoryRepository,
+                jobRepository,
+                warningRepository,
+                fileSnapshotRepository,
+                chunkRepository,
+                transactionTemplate,
+                embedBatchSize,
+                IngestionEventBroadcaster.noop()
+        );
+    }
+
+    public RepositoryIndexingService(
+            GitHubRepositoryService gitHubRepositoryService,
+            GitHubContentService gitHubContentService,
+            CodeChunkingService chunkingService,
+            CodeVectorIndex vectorIndex,
+            AdaptiveBackoffRunner backoffRunner,
+            IndexedRepositoryRepository repositoryRepository,
+            IngestionJobRepository jobRepository,
+            IngestionJobWarningRepository warningRepository,
+            RepositoryFileSnapshotRepository fileSnapshotRepository,
+            CodeChunkRecordRepository chunkRepository,
+            TransactionTemplate transactionTemplate,
+            int embedBatchSize,
+            IngestionEventBroadcaster eventBroadcaster
+    ) {
         if (embedBatchSize <= 0) {
             throw new IllegalArgumentException("ingestion.embed-batch-size must be > 0.");
         }
@@ -143,6 +180,7 @@ public class RepositoryIndexingService {
         this.chunkRepository = chunkRepository;
         this.transactionTemplate = transactionTemplate;
         this.embedBatchSize = embedBatchSize;
+        this.eventBroadcaster = eventBroadcaster != null ? eventBroadcaster : IngestionEventBroadcaster.noop();
     }
 
     /**
@@ -321,7 +359,7 @@ public class RepositoryIndexingService {
     }
 
     private JobContext loadAndStartJob(UUID jobId) {
-        return transactionTemplate.execute(status -> {
+        JobStartResult start = transactionTemplate.execute(status -> {
             Optional<IngestionJob> maybeJob = jobRepository.findById(jobId);
             if (maybeJob.isEmpty()) {
                 return null;
@@ -340,7 +378,7 @@ public class RepositoryIndexingService {
             job.setStartedAt(Instant.now());
             jobRepository.save(job);
 
-            return new JobContext(
+            JobContext context = new JobContext(
                     job.getId(),
                     repo.getId(),
                     repo.getSlug(),
@@ -357,7 +395,13 @@ public class RepositoryIndexingService {
                     lastFinished.map(IngestionJob::getTargetCommitSha).orElse(null),
                     job.isForceReindex()
             );
+            return new JobStartResult(context, IngestionEventBroadcaster.JobSnapshotPayload.from(job));
         });
+        if (start == null) {
+            return null;
+        }
+        eventBroadcaster.publishProgress(start.snapshot(), true);
+        return start.context();
     }
 
     private boolean shouldShortCircuit(JobContext context, String latestCommitSha) {
@@ -390,11 +434,11 @@ public class RepositoryIndexingService {
     }
 
     private void completeShortCircuit(UUID jobId, JobContext context) {
-        transactionTemplate.executeWithoutResult(status -> {
+        CompletionEvent event = transactionTemplate.execute(status -> {
             IndexedRepository repo = repositoryRepository.findById(context.repositoryId()).orElse(null);
             IngestionJob job = jobRepository.findById(jobId).orElse(null);
             if (job == null || repo == null) {
-                return;
+                return null;
             }
             RepositoryStatus restoredRepoStatus = resolveFallbackRepositoryStatus(repo, jobRepository);
             repo.setStatus(restoredRepoStatus == RepositoryStatus.FAILED
@@ -415,34 +459,52 @@ public class RepositoryIndexingService {
             job.setErrorMessage(null);
             job.setFinishedAt(Instant.now());
             jobRepository.save(job);
+
+            return new CompletionEvent(
+                    IngestionEventBroadcaster.JobSnapshotPayload.from(job),
+                    RepositorySummary.from(repo)
+            );
         });
+        if (event != null) {
+            eventBroadcaster.publishDone(event.snapshot(), event.repositorySummary());
+        }
     }
 
     private void updateJobPhase(UUID jobId, IngestionJobStatus jobStatus, String phase) {
-        transactionTemplate.executeWithoutResult(status ->
-                jobRepository.findById(jobId).ifPresent(job -> {
+        IngestionEventBroadcaster.JobSnapshotPayload snapshot = transactionTemplate.execute(status ->
+                jobRepository.findById(jobId).map(job -> {
                     job.setStatus(jobStatus);
                     job.setPhase(phase);
                     jobRepository.save(job);
-                })
+                    return IngestionEventBroadcaster.JobSnapshotPayload.from(job);
+                }).orElse(null)
         );
+        if (snapshot != null) {
+            eventBroadcaster.publishProgress(snapshot, true);
+        }
     }
 
     private int persistExtractionWarnings(UUID jobId, List<ExtractionWarning> warnings) {
         if (warnings == null || warnings.isEmpty()) {
             return 0;
         }
-        transactionTemplate.executeWithoutResult(status -> {
+        Boolean persisted = transactionTemplate.execute(status -> {
             IngestionJob job = jobRepository.findById(jobId).orElse(null);
             if (job == null) {
-                return;
+                return false;
             }
             List<IngestionJobWarning> rows = new ArrayList<>(warnings.size());
             for (ExtractionWarning warning : warnings) {
                 rows.add(new IngestionJobWarning(job, warning.filePath(), warning.code(), warning.message()));
             }
             warningRepository.saveAll(rows);
+            return true;
         });
+        if (Boolean.TRUE.equals(persisted)) {
+            for (ExtractionWarning warning : warnings) {
+                eventBroadcaster.publishWarning(jobId, warning.filePath(), warning.code(), warning.message());
+            }
+        }
         return warnings.size();
     }
 
@@ -453,15 +515,19 @@ public class RepositoryIndexingService {
             boolean truncated,
             int warningCount
     ) {
-        transactionTemplate.executeWithoutResult(status ->
-                jobRepository.findById(jobId).ifPresent(job -> {
+        IngestionEventBroadcaster.JobSnapshotPayload snapshot = transactionTemplate.execute(status ->
+                jobRepository.findById(jobId).map(job -> {
                     job.setFilesDiscovered(filesDiscovered);
                     job.setFilesSkipped(filesSkipped);
                     job.setTruncated(truncated);
                     job.setWarningCount(warningCount);
                     jobRepository.save(job);
-                })
+                    return IngestionEventBroadcaster.JobSnapshotPayload.from(job);
+                }).orElse(null)
         );
+        if (snapshot != null) {
+            eventBroadcaster.publishProgress(snapshot, false);
+        }
     }
 
     private FileDiff computeDiff(UUID repositoryId, List<ExtractedFile> extractedFiles, boolean forceReindex) {
@@ -521,14 +587,18 @@ public class RepositoryIndexingService {
     }
 
     private void recordChunkingStats(UUID jobId, int unchangedCount, int processedCount, int chunksTotal) {
-        transactionTemplate.executeWithoutResult(status ->
-                jobRepository.findById(jobId).ifPresent(job -> {
+        IngestionEventBroadcaster.JobSnapshotPayload snapshot = transactionTemplate.execute(status ->
+                jobRepository.findById(jobId).map(job -> {
                     job.setFilesUnchanged(unchangedCount);
                     job.setFilesProcessed(processedCount);
                     job.setChunksTotal(chunksTotal);
                     jobRepository.save(job);
-                })
+                    return IngestionEventBroadcaster.JobSnapshotPayload.from(job);
+                }).orElse(null)
         );
+        if (snapshot != null) {
+            eventBroadcaster.publishProgress(snapshot, true);
+        }
     }
 
     private int upsertBatchWithBackoff(
@@ -572,8 +642,8 @@ public class RepositoryIndexingService {
     }
 
     private void persistRetryWarning(UUID jobId, String message) {
-        transactionTemplate.executeWithoutResult(status ->
-                jobRepository.findById(jobId).ifPresent(job -> {
+        Boolean persisted = transactionTemplate.execute(status ->
+                jobRepository.findById(jobId).map(job -> {
                     warningRepository.save(new IngestionJobWarning(
                             job,
                             null,
@@ -582,18 +652,26 @@ public class RepositoryIndexingService {
                     ));
                     job.setWarningCount(job.getWarningCount() + 1);
                     jobRepository.save(job);
-                })
+                    return true;
+                }).orElse(false)
         );
+        if (Boolean.TRUE.equals(persisted)) {
+            eventBroadcaster.publishWarning(jobId, null, IngestionWarningCode.EMBED_RETRY, message);
+        }
     }
 
     private void updateIndexedProgress(UUID jobId, int indexedChunks, int warningCount) {
-        transactionTemplate.executeWithoutResult(status ->
-                jobRepository.findById(jobId).ifPresent(job -> {
+        IngestionEventBroadcaster.JobSnapshotPayload snapshot = transactionTemplate.execute(status ->
+                jobRepository.findById(jobId).map(job -> {
                     job.setChunksIndexed(indexedChunks);
                     job.setWarningCount(warningCount);
                     jobRepository.save(job);
-                })
+                    return IngestionEventBroadcaster.JobSnapshotPayload.from(job);
+                }).orElse(null)
         );
+        if (snapshot != null) {
+            eventBroadcaster.publishProgress(snapshot, false);
+        }
     }
 
     private void persistDiffAndUpdateRepository(
@@ -730,7 +808,7 @@ public class RepositoryIndexingService {
     }
 
     private void finalizeSuccess(UUID jobId, UUID repositoryId, int vectorsDeleted, int warningCount) {
-        transactionTemplate.executeWithoutResult(status -> {
+        CompletionEvent event = transactionTemplate.execute(status -> {
             IngestionJobStatus finalJobStatus = warningCount > 0
                     ? IngestionJobStatus.COMPLETED_WITH_WARNINGS
                     : IngestionJobStatus.READY;
@@ -738,7 +816,7 @@ public class RepositoryIndexingService {
                     ? RepositoryStatus.COMPLETED_WITH_WARNINGS
                     : RepositoryStatus.READY;
 
-            jobRepository.findById(jobId).ifPresent(job -> {
+            IngestionEventBroadcaster.JobSnapshotPayload snapshot = jobRepository.findById(jobId).map(job -> {
                 job.setVectorsDeleted(vectorsDeleted);
                 job.setWarningCount(warningCount);
                 job.setStatus(finalJobStatus);
@@ -746,13 +824,20 @@ public class RepositoryIndexingService {
                 job.setErrorMessage(null);
                 job.setFinishedAt(Instant.now());
                 jobRepository.save(job);
-            });
+                return IngestionEventBroadcaster.JobSnapshotPayload.from(job);
+            }).orElse(null);
 
-            repositoryRepository.findById(repositoryId).ifPresent(repo -> {
+            RepositorySummary summary = repositoryRepository.findById(repositoryId).map(repo -> {
                 repo.setStatus(finalRepoStatus);
                 repositoryRepository.save(repo);
-            });
+                return RepositorySummary.from(repo);
+            }).orElse(null);
+
+            return snapshot != null ? new CompletionEvent(snapshot, summary) : null;
         });
+        if (event != null) {
+            eventBroadcaster.publishDone(event.snapshot(), event.repositorySummary());
+        }
     }
 
     private void failJob(UUID jobId, UUID repositoryId, boolean persistedNewState, String errorMessage) {
@@ -774,6 +859,11 @@ public class RepositoryIndexingService {
                 repositoryRepository.save(repo);
             });
         });
+        eventBroadcaster.publishError(
+                jobId,
+                IngestionEventBroadcaster.ERROR_CODE_INGESTION_FAILED,
+                errorMessage
+        );
     }
 
     private static String toSafeErrorMessage(RuntimeException ex) {
@@ -811,6 +901,18 @@ public class RepositoryIndexingService {
             return redacted.substring(0, MAX_ERROR_MESSAGE_LENGTH - 3) + "...";
         }
         return redacted;
+    }
+
+    private record JobStartResult(
+            JobContext context,
+            IngestionEventBroadcaster.JobSnapshotPayload snapshot
+    ) {
+    }
+
+    private record CompletionEvent(
+            IngestionEventBroadcaster.JobSnapshotPayload snapshot,
+            RepositorySummary repositorySummary
+    ) {
     }
 
     private record JobContext(

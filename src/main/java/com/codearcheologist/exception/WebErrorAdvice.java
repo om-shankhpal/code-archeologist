@@ -275,7 +275,9 @@ public class WebErrorAdvice {
                 request.getRequestURI(),
                 fieldErrors
         );
-        return ResponseEntity.status(status).body(body);
+        return ResponseEntity.status(status)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body);
     }
 
     private static ErrorCode mapStatusToErrorCode(int status) {
